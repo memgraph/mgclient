@@ -183,7 +183,7 @@ jobs:
 
       - name: Download Memgraph Docker image
         run: |
-          curl -L https://download.memgraph.com/memgraph/v${{ env.MGVERSION }}/docker/memgraph-${{ env.MGVERSION }}-docker.tar.gz > memgraph-docker.tar.gz
+          curl -L https://download.memgraph.com/memgraph/v${{ env.MGVERSION }}/docker-x86_64/memgraph-${{ env.MGVERSION }}-docker.tar.gz > memgraph-docker.tar.gz
 
       - name: Load and run Memgraph Docker image
         run: |
@@ -342,7 +342,7 @@ jobs:
           sudo apt update
           sudo apt install -y libatomic1
           mkdir ~/memgraph
-          curl -L https://download.memgraph.com/memgraph/v${{ env.MGVERSION }}/ubuntu-24.04/memgraph_${{ env.MGVERSION }}-1_amd64.deb --output ~/memgraph/memgraph.deb
+          curl -L https://download.memgraph.com/memgraph/v${{ env.MGVERSION }}/x86_64-deb/memgraph_${{ env.MGVERSION }}-1_amd64.deb --output ~/memgraph/memgraph.deb
           dpkg -i ~/memgraph/memgraph.deb
           nohup /usr/lib/memgraph/memgraph -\
             -bolt-port 7687 \
