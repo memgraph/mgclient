@@ -74,9 +74,13 @@ jobs:
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
       # NOTE: CI can't execute end2end tests because there is no way to run
       #       Memgraph on CI MacOS machines.
+      - name: Install environment
+        run: |
+          brew install ninja
       - name: Build and test mgclient
         run: |
-          cmake -DOPENSSL_ROOT_DIR="$(brew --prefix openssl@3)" \
+          cmake -GNinja \
+            -DOPENSSL_ROOT_DIR="$(brew --prefix openssl@3)" \
             -DCMAKE_INSTALL_PREFIX=/usr/local \
             -DBUILD_TESTING=ON \
             -DBUILD_TESTING_INTEGRATION=ON \
@@ -162,9 +166,9 @@ jobs:
       - name: Install environment
         run: |
           if [[ "${{ matrix.platform }}" == ubuntu* ]]; then
-            docker exec -i testcontainer bash -c "apt update && apt install -y ${{ matrix.packages }} libssl-dev"
+            docker exec -i testcontainer bash -c "apt update && apt install -y ${{ matrix.packages }} ninja-build libssl-dev"
           else
-            docker exec -i testcontainer bash -c "dnf install -y ${{ matrix.packages }} openssl-devel"
+            docker exec -i testcontainer bash -c "dnf install -y ${{ matrix.packages }} ninja-build openssl-devel"
           fi
 
       - name: Copy Repo Into Container
@@ -222,7 +226,7 @@ jobs:
             ha_env=(-e "MEMGRAPH_HA_COORDINATOR_HOST=${MEMGRAPH_HA_COORDINATOR_HOST}" \
                     -e "MEMGRAPH_HA_COORDINATOR_PORT=${MEMGRAPH_HA_COORDINATOR_PORT}")
           fi
-          cmake_configure="cmake \
+          cmake_configure="cmake -GNinja \
             -DCMAKE_C_COMPILER=gcc${{ matrix.gcc-postfix }} \
             -DCMAKE_CXX_COMPILER=g++${{ matrix.gcc-postfix }} \
             -DCMAKE_BUILD_TYPE=Release \
@@ -238,7 +242,7 @@ jobs:
             $cmake_configure &&
             cmake --build . --parallel &&
             ctest --output-on-failure &&
-            make install"
+            cmake --install ."
 
       - name: Build with clang, test and install mgclient
         run: |
@@ -249,7 +253,7 @@ jobs:
             ha_env=(-e "MEMGRAPH_HA_COORDINATOR_HOST=${MEMGRAPH_HA_COORDINATOR_HOST}" \
                     -e "MEMGRAPH_HA_COORDINATOR_PORT=${MEMGRAPH_HA_COORDINATOR_PORT}")
           fi
-          cmake_configure="cmake \
+          cmake_configure="cmake -GNinja \
             -DCMAKE_C_COMPILER=clang${{ matrix.clang-postfix }} \
             -DCMAKE_CXX_COMPILER=clang++${{ matrix.clang-postfix }} \
             -DCMAKE_BUILD_TYPE=Release \
@@ -265,7 +269,7 @@ jobs:
             $cmake_configure &&
             cmake --build . --parallel &&
             ctest --output-on-failure &&
-            make install"
+            cmake --install ."
 
       - name: Run routing example
         run: |
@@ -315,7 +319,7 @@ jobs:
         with:
           msystem: MINGW64
           update: true
-          install: git base-devel mingw-w64-x86_64-toolchain mingw-w64-x86_64-cmake mingw-w64-x86_64-openssl
+          install: git base-devel mingw-w64-x86_64-toolchain mingw-w64-x86_64-cmake mingw-w64-x86_64-ninja mingw-w64-x86_64-openssl
 
       - uses: Vampire/setup-wsl@d1da7f2c0322a5ee4f24975344f67fc0f5baf364 # v7.0.0
         with:
@@ -359,12 +363,12 @@ jobs:
 
       - name: Build and test mgclient
         run: |
-          cmake .. -G "MinGW Makefiles" \
+          cmake -GNinja \
             -DBUILD_TESTING=ON \
             -DBUILD_TESTING_INTEGRATION=ON \
             -DC_WARNINGS_AS_ERRORS=ON \
             -DCPP_WARNINGS_AS_ERRORS=ON \
-            -B build
+            -S . -B build
           cmake --build build --parallel
 
       - name: Verify Memgraph is running under WSL
@@ -379,7 +383,7 @@ jobs:
 
       - name: Run Tests
         run: |
-          ctest --verbose -R "allocator|value|example_basic|integration_basic"
+          ctest --test-dir build --verbose -R "allocator|value|example_basic|integration_basic"
 
   build_and_test_linux_wasm:
     if: ${{ github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.linux_wasm) }}
@@ -391,9 +395,12 @@ jobs:
       - name: Set-up repository
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
 
+      - name: Install environment
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ninja-build
+
       - name: Build with clang
         run: |
-          mkdir build
-          cd build
-          cmake .. -DCMAKE_BUILD_TYPE=Release -DC_WARNINGS_AS_ERRORS=ON -DWASM=ON
-          make
+          cmake -GNinja -B build -DCMAKE_BUILD_TYPE=Release -DC_WARNINGS_AS_ERRORS=ON -DWASM=ON
+          cmake --build build
