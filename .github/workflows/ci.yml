@@ -343,7 +343,7 @@ jobs:
           sudo apt install -y libatomic1
           mkdir ~/memgraph
           curl -L https://download.memgraph.com/memgraph/v${{ env.MGVERSION }}/x86_64-deb/memgraph_${{ env.MGVERSION }}-1_amd64.deb --output ~/memgraph/memgraph.deb
-          dpkg -i ~/memgraph/memgraph.deb
+          sudo apt install ~/memgraph/memgraph.deb
           nohup /usr/lib/memgraph/memgraph -\
             -bolt-port 7687 \
             --bolt-cert-file="" \
