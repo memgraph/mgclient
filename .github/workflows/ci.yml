@@ -94,13 +94,7 @@ jobs:
 
   build_windows_compiler:
     if: ${{ github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.windows) }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: windows-2022
-          - os: windows-2025
-    runs-on: ${{ matrix.os }}
+    runs-on: windows-2025
     env:
       VCPKG_ROOT: "${{ github.workspace }}\\vcpkg"
       deps: "openssl:x64-windows"
