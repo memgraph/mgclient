@@ -344,8 +344,8 @@ jobs:
           mkdir ~/memgraph
           curl -L https://download.memgraph.com/memgraph/v${{ env.MGVERSION }}/x86_64-deb/memgraph_${{ env.MGVERSION }}-1_amd64.deb --output ~/memgraph/memgraph.deb
           sudo apt install -y ~/memgraph/memgraph.deb
-          nohup /usr/lib/memgraph/memgraph -\
-            -bolt-port 7687 \
+          nohup /usr/lib/memgraph/memgraph \
+            --bolt-port 7687 \
             --bolt-cert-file="" \
             --bolt-key-file="" \
             --data-directory="~/memgraph/data" \
