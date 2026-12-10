@@ -353,7 +353,7 @@ jobs:
             --data-recovery-on-startup=false \
             --storage-snapshot-on-exit=false \
             --telemetry-enabled=false \
-            --log-file=''
+            --log-file='' &
 
       - name: Build and test mgclient
         run: |
