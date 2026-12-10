@@ -32,7 +32,7 @@ on:
 
 jobs:
   clang_check:
-    if: ${{ github.event_name == 'push' || github.event_name == 'pull_request' || inputs.clang_check == true }}
+    if: ${{ github.event_name == 'pull_request' || inputs.clang_check == true }}
     runs-on: ubuntu-latest
     steps:
     - name: Set-up repository
@@ -45,7 +45,7 @@ jobs:
         ./tool/format.sh
 
   abi_check:
-    if: ${{ github.event_name == 'push' || github.event_name == 'pull_request' }}
+    if: ${{ github.event_name == 'pull_request' }}
     runs-on: ubuntu-latest
     steps:
     - name: Set-up repository
