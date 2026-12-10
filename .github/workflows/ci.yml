@@ -85,7 +85,7 @@ jobs:
             -B build
 
           cmake --build build --parallel
-          ctest -E "example|integration"
+          ctest -E "example|integration" --test-dir build
           sudo cmake --install build
 
   build_windows_compiler:
