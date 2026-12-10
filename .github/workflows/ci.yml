@@ -68,10 +68,7 @@ jobs:
 
   build_and_test_apple:
     if: ${{ github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.apple) }}
-    strategy:
-      matrix:
-        platform: [macos-14, macos-15]
-    runs-on: ${{ matrix.platform }}
+    runs-on: macos-26
     steps:
       - name: Set-up repository
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
