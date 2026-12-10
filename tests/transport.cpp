@@ -59,14 +59,15 @@ std::pair<X509 *, EVP_PKEY *> MakeCertAndKey(const char *name) {
   X509_gmtime_adj(X509_get_notBefore(x509), 0);
   X509_gmtime_adj(X509_get_notAfter(x509), 86400L);
   X509_set_pubkey(x509, pkey);
-  X509_NAME *subject_name;
-  subject_name = X509_get_subject_name(x509);
+  X509_NAME *subject_name = X509_NAME_new();
   X509_NAME_add_entry_by_txt(subject_name, "C", MBSTRING_ASC,
                              (unsigned char *)"CA", -1, -1, 0);
   X509_NAME_add_entry_by_txt(subject_name, "O", MBSTRING_ASC,
                              (unsigned char *)name, -1, -1, 0);
   X509_NAME_add_entry_by_txt(subject_name, "CN", MBSTRING_ASC,
                              (unsigned char *)"localhost", -1, -1, 0);
+  X509_set_subject_name(x509, subject_name);
+  X509_NAME_free(subject_name);
   return std::make_pair(x509, pkey);
 }
 

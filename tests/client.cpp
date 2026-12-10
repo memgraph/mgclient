@@ -37,26 +37,27 @@ char TEST_KEY_FP[] =
 extern int mg_connect_ca(const mg_session_params *params, mg_session **session,
                          mg_allocator *allocator);
 
-int trust_callback_ok = 0;
+// Arguments the trust callback was last called with, recorded so the test can
+// check each one and report the actual value on failure.
+struct TrustCallbackArgs {
+  bool called = false;
+  std::string hostname;
+  std::string ip_address;
+  std::string key_type;
+  std::string fingerprint;
+  int trust_data = 0;
+};
+TrustCallbackArgs trust_callback_args;
+
 int trust_callback(const char *hostname, const char *ip_address,
                    const char *key_type, const char *fingerprint,
                    void *trust_data) {
-  trust_callback_ok = 1;
-  if (!hostname || strcmp(hostname, "localhost") != 0) {
-    trust_callback_ok = 0;
-  }
-  if (!ip_address || strcmp(ip_address, "127.0.0.1") != 0) {
-    trust_callback_ok = 0;
-  }
-  if (!key_type || strcmp(key_type, "rsaEncryption") != 0) {
-    trust_callback_ok = 0;
-  }
-  if (!fingerprint || strcmp(fingerprint, TEST_KEY_FP) != 0) {
-    trust_callback_ok = 0;
-  }
-  if (!trust_data || *(int *)trust_data != 42) {
-    trust_callback_ok = 0;
-  }
+  trust_callback_args.called = true;
+  trust_callback_args.hostname = hostname ? hostname : "<null>";
+  trust_callback_args.ip_address = ip_address ? ip_address : "<null>";
+  trust_callback_args.key_type = key_type ? key_type : "<null>";
+  trust_callback_args.fingerprint = fingerprint ? fingerprint : "<null>";
+  trust_callback_args.trust_data = trust_data ? *(int *)trust_data : -1;
   return 0;
 }
 // HACK: We're mocking out the `mg_secure_transport_init` function to avoid the
@@ -658,7 +659,23 @@ TEST_F(ConnectTest, SuccessWithSSL) {
   });
 
   mg_secure_transport_init_called = 0;
-  trust_callback_ok = 0;
+  trust_callback_args = TrustCallbackArgs{};
+
+  // The hostname passed to the trust callback comes from a reverse lookup of
+  // the peer address, so it is whatever the host's resolver calls 127.0.0.1
+  // (e.g. "localhost.localdomain" when /etc/hosts lists that first). Resolve it
+  // the same way here instead of assuming "localhost".
+  std::string expected_hostname;
+  {
+    struct sockaddr_in loopback{};
+    loopback.sin_family = AF_INET;
+    loopback.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    char name[NI_MAXHOST];
+    ASSERT_EQ(getnameinfo((struct sockaddr *)&loopback, sizeof(loopback), name,
+                          sizeof(name), NULL, 0, 0),
+              0);
+    expected_hostname = name;
+  }
 
   mg_session_params *params = mg_session_params_make();
   mg_session_params_set_host(params, "localhost");
@@ -674,7 +691,12 @@ TEST_F(ConnectTest, SuccessWithSSL) {
   mg_session *session;
   ASSERT_EQ(mg_connect_ca(params, &session, (mg_allocator *)&allocator), 0);
   ASSERT_EQ(mg_secure_transport_init_called, 1);
-  ASSERT_EQ(trust_callback_ok, 1);
+  ASSERT_TRUE(trust_callback_args.called);
+  EXPECT_EQ(trust_callback_args.hostname, expected_hostname);
+  EXPECT_EQ(trust_callback_args.ip_address, "127.0.0.1");
+  EXPECT_EQ(trust_callback_args.key_type, "rsaEncryption");
+  EXPECT_EQ(trust_callback_args.fingerprint, TEST_KEY_FP);
+  EXPECT_EQ(trust_callback_args.trust_data, 42);
   EXPECT_EQ(mg_session_status(session), MG_SESSION_READY);
   mg_session_params_destroy(params);
   mg_session_destroy(session);
@@ -860,7 +882,9 @@ void RunTest::InvalidStatement(int version) {
     }
 
     // Server responds with SUCCESS.
-    { ASSERT_EQ(mg_session_send_success_message(session, &mg_empty_map), 0); }
+    {
+      ASSERT_EQ(mg_session_send_success_message(session, &mg_empty_map), 0);
+    }
 
     mg_session_destroy(session);
   });
@@ -1290,7 +1314,9 @@ void RunTest::QueryRuntimeError(int version) {
       mg_message_destroy_ca(message, session->decoder_allocator);
     }
 
-    { ASSERT_EQ(mg_session_send_success_message(session, &mg_empty_map), 0); }
+    {
+      ASSERT_EQ(mg_session_send_success_message(session, &mg_empty_map), 0);
+    }
     mg_session_destroy(session);
   });
 
