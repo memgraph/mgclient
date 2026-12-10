@@ -86,7 +86,7 @@ jobs:
 
           cmake --build build --parallel
           ctest -E "example|integration"
-          sudo make install
+          sudo cmake --install build
 
   build_windows_compiler:
     if: ${{ github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.windows) }}
