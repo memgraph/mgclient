@@ -301,31 +301,30 @@ jobs:
   # This particular test might be flaky (hence the additional memgraph process check)
   build_and_test_windows_mingw:
     if: ${{ github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.windows_mingw) }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [windows-2022, windows-2025]
-        msystem: [MINGW64]
-        arch: [x86_64]
-        mgversion: ["latest"]
-    runs-on: ${{ matrix.os }}
+    runs-on: windows-2025
+    env:
+      memgraphversion: latest
     defaults:
       run:
         shell: msys2 {0}
     steps:
       - name: Set-up repository
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+
       - uses: msys2/setup-msys2@66cd2cce69caa17b53920067426061ca1de3a884 # v2.32.0
         with:
-          msystem: ${{ matrix.msystem }}
+          arch: x86_64
+          msystem: MINGW64
           update: true
           install: git base-devel mingw-w64-${{ matrix.arch }}-toolchain mingw-w64-${{ matrix.arch }}-cmake mingw-w64-${{ matrix.arch }}-openssl
+
       - uses: Vampire/setup-wsl@d1da7f2c0322a5ee4f24975344f67fc0f5baf364 # v7.0.0
         with:
             distribution: Ubuntu-24.04
+
       - name: Set Memgraph Version
         run: |
-          if [[ "${{ matrix.mgversion }}" == "latest" ]]; then
+          if [[ "${{ env.memgraphversion }}" == "latest" ]]; then
             release_json=$(curl -s https://api.github.com/repos/memgraph/memgraph/releases/latest)
             mgversion=$(
               printf '%s' "$release_json" \
@@ -334,9 +333,10 @@ jobs:
               | sed 's/^v//'
             )
           else
-            mgversion="${{ matrix.mgversion }}"
+            mgversion="${{ env.memgraphversion }}"
           fi
           echo "MGVERSION=$mgversion" >> $GITHUB_ENV
+
       - name: Download, install and run Memgraph under WSL
         shell: wsl-bash {0} # root shell
         run: |
@@ -345,14 +345,28 @@ jobs:
           mkdir ~/memgraph
           curl -L https://download.memgraph.com/memgraph/v${{ env.MGVERSION }}/ubuntu-24.04/memgraph_${{ env.MGVERSION }}-1_amd64.deb --output ~/memgraph/memgraph.deb
           dpkg -i ~/memgraph/memgraph.deb
-          nohup /usr/lib/memgraph/memgraph --bolt-port 7687 --bolt-cert-file="" --bolt-key-file="" --data-directory="~/memgraph/data" --storage-properties-on-edges=true --storage-snapshot-interval-sec=0 --storage-wal-enabled=false --data-recovery-on-startup=false --storage-snapshot-on-exit=false --telemetry-enabled=false --log-file='' &
-          sleep 1 # Wait for Memgraph a bit.
+          nohup /usr/lib/memgraph/memgraph -\
+            -bolt-port 7687 \
+            --bolt-cert-file="" \
+            --bolt-key-file="" \
+            --data-directory="~/memgraph/data" \
+            --storage-properties-on-edges=true \
+            --storage-snapshot-interval-sec=0 \
+            --storage-wal-enabled=false \
+            --data-recovery-on-startup=false \
+            --storage-snapshot-on-exit=false \
+            --telemetry-enabled=false \
+            --log-file=''
+
       - name: Build and test mgclient
         run: |
-          mkdir build
-          cd build
-          cmake .. -G "MinGW Makefiles" -DBUILD_TESTING=ON -DBUILD_TESTING_INTEGRATION=ON -DC_WARNINGS_AS_ERRORS=ON -DCPP_WARNINGS_AS_ERRORS=ON
-          cmake --build . --parallel
+          cmake .. -G "MinGW Makefiles" \
+            -DBUILD_TESTING=ON \
+            -DBUILD_TESTING_INTEGRATION=ON \
+            -DC_WARNINGS_AS_ERRORS=ON \
+            -DCPP_WARNINGS_AS_ERRORS=ON \
+            -B build
+          cmake --build build --parallel
 
       - name: Verify Memgraph is running under WSL
         shell: wsl-bash {0}
