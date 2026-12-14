@@ -1,7 +1,10 @@
 name: CI
+run-name: >-
+  ${{ github.event_name == 'pull_request'
+      && format('PR #{0}: {1}', github.event.pull_request.number, github.event.pull_request.title)
+      || format('Manual run on {0} by {1}', github.ref_name, github.actor) }}
 
 on:
-  push:
   pull_request:
   workflow_dispatch:
     inputs:
@@ -25,10 +28,20 @@ on:
         type: boolean
         default: false
         description: "Build and test on Linux (Wasm)"
+      clang_check:
+        type: boolean
+        default: false
+        description: Run clang formatter
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 
 jobs:
   clang_check:
-    if: ${{ github.event_name == 'push' || github.event_name == 'pull_request' }}
+    name: "Check formatting"
+    if: ${{ github.event_name == 'pull_request' || inputs.clang_check == true }}
     runs-on: ubuntu-latest
     steps:
     - name: Set-up repository
@@ -41,7 +54,8 @@ jobs:
         ./tool/format.sh
 
   abi_check:
-    if: ${{ github.event_name == 'push' || github.event_name == 'pull_request' }}
+    name: "Check ABI"
+    if: ${{ github.event_name == 'pull_request' }}
     runs-on: ubuntu-latest
     steps:
     - name: Set-up repository
@@ -63,34 +77,36 @@ jobs:
         python3 ./tool/abicheck.py --ci
 
   build_and_test_apple:
+    name: "Build & test (macOS)"
     if: ${{ github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.apple) }}
-    strategy:
-      matrix:
-        platform: [macos-14, macos-15]
-    runs-on: ${{ matrix.platform }}
+    runs-on: macos-26
     steps:
       - name: Set-up repository
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
       # NOTE: CI can't execute end2end tests because there is no way to run
       #       Memgraph on CI MacOS machines.
+      - name: Install environment
+        run: |
+          brew install ninja
       - name: Build and test mgclient
         run: |
-          mkdir build
-          cd build
-          cmake -DOPENSSL_ROOT_DIR="$(ls -rd -- /usr/local/Cellar/openssl@1.1/* | head -n 1)" -DCMAKE_INSTALL_PREFIX=/usr/local -DBUILD_TESTING=ON -DBUILD_TESTING_INTEGRATION=ON -DC_WARNINGS_AS_ERRORS=ON -DCPP_WARNINGS_AS_ERRORS=ON ..
-          cmake --build . --parallel
-          ctest -E "example|integration"
-          sudo make install
+          cmake -GNinja \
+            -DOPENSSL_ROOT_DIR="$(brew --prefix openssl@3)" \
+            -DCMAKE_INSTALL_PREFIX=/usr/local \
+            -DBUILD_TESTING=ON \
+            -DBUILD_TESTING_INTEGRATION=ON \
+            -DC_WARNINGS_AS_ERRORS=ON \
+            -DCPP_WARNINGS_AS_ERRORS=ON \
+            -B build
+
+          cmake --build build --parallel
+          ctest -E "example|integration" --test-dir build
+          sudo cmake --install build
 
   build_windows_compiler:
+    name: "Build (Windows, MSVC)"
     if: ${{ github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.windows) }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: windows-2022
-          - os: windows-2025
-    runs-on: ${{ matrix.os }}
+    runs-on: windows-2025
     env:
       VCPKG_ROOT: "${{ github.workspace }}\\vcpkg"
       deps: "openssl:x64-windows"
@@ -124,6 +140,7 @@ jobs:
           cmake --build .
 
   build_and_test_linux:
+    name: "Build & test (${{ matrix.platform }})"
     if: ${{ github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.linux) }}
     strategy:
       fail-fast: false
@@ -156,9 +173,9 @@ jobs:
       - name: Install environment
         run: |
           if [[ "${{ matrix.platform }}" == ubuntu* ]]; then
-            docker exec -i testcontainer bash -c "apt update && apt install -y ${{ matrix.packages }} libssl-dev"
+            docker exec -i testcontainer bash -c "apt update && apt install -y ${{ matrix.packages }} ninja-build libssl-dev"
           else
-            docker exec -i testcontainer bash -c "dnf install -y ${{ matrix.packages }} openssl-devel"
+            docker exec -i testcontainer bash -c "dnf install -y ${{ matrix.packages }} ninja-build openssl-devel"
           fi
 
       - name: Copy Repo Into Container
@@ -177,7 +194,7 @@ jobs:
 
       - name: Download Memgraph Docker image
         run: |
-          curl -L https://download.memgraph.com/memgraph/v${{ env.MGVERSION }}/docker/memgraph-${{ env.MGVERSION }}-docker.tar.gz > memgraph-docker.tar.gz
+          curl -L https://download.memgraph.com/memgraph/v${{ env.MGVERSION }}/docker-x86_64/memgraph-${{ env.MGVERSION }}-docker.tar.gz > memgraph-docker.tar.gz
 
       - name: Load and run Memgraph Docker image
         run: |
@@ -216,7 +233,7 @@ jobs:
             ha_env=(-e "MEMGRAPH_HA_COORDINATOR_HOST=${MEMGRAPH_HA_COORDINATOR_HOST}" \
                     -e "MEMGRAPH_HA_COORDINATOR_PORT=${MEMGRAPH_HA_COORDINATOR_PORT}")
           fi
-          cmake_configure="cmake \
+          cmake_configure="cmake -GNinja \
             -DCMAKE_C_COMPILER=gcc${{ matrix.gcc-postfix }} \
             -DCMAKE_CXX_COMPILER=g++${{ matrix.gcc-postfix }} \
             -DCMAKE_BUILD_TYPE=Release \
@@ -232,7 +249,7 @@ jobs:
             $cmake_configure &&
             cmake --build . --parallel &&
             ctest --output-on-failure &&
-            make install"
+            cmake --install ."
 
       - name: Build with clang, test and install mgclient
         run: |
@@ -243,7 +260,7 @@ jobs:
             ha_env=(-e "MEMGRAPH_HA_COORDINATOR_HOST=${MEMGRAPH_HA_COORDINATOR_HOST}" \
                     -e "MEMGRAPH_HA_COORDINATOR_PORT=${MEMGRAPH_HA_COORDINATOR_PORT}")
           fi
-          cmake_configure="cmake \
+          cmake_configure="cmake -GNinja \
             -DCMAKE_C_COMPILER=clang${{ matrix.clang-postfix }} \
             -DCMAKE_CXX_COMPILER=clang++${{ matrix.clang-postfix }} \
             -DCMAKE_BUILD_TYPE=Release \
@@ -259,7 +276,7 @@ jobs:
             $cmake_configure &&
             cmake --build . --parallel &&
             ctest --output-on-failure &&
-            make install"
+            cmake --install ."
 
       - name: Run routing example
         run: |
@@ -294,32 +311,31 @@ jobs:
   # WSL (init process does not exist).
   # This particular test might be flaky (hence the additional memgraph process check)
   build_and_test_windows_mingw:
+    name: "Build & test (Windows, MinGW)"
     if: ${{ github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.windows_mingw) }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [windows-2022, windows-2025]
-        msystem: [MINGW64]
-        arch: [x86_64]
-        mgversion: ["latest"]
-    runs-on: ${{ matrix.os }}
+    runs-on: windows-2025
+    env:
+      memgraphversion: latest
     defaults:
       run:
         shell: msys2 {0}
     steps:
       - name: Set-up repository
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+
       - uses: msys2/setup-msys2@66cd2cce69caa17b53920067426061ca1de3a884 # v2.32.0
         with:
-          msystem: ${{ matrix.msystem }}
+          msystem: MINGW64
           update: true
-          install: git base-devel mingw-w64-${{ matrix.arch }}-toolchain mingw-w64-${{ matrix.arch }}-cmake mingw-w64-${{ matrix.arch }}-openssl
+          install: git base-devel mingw-w64-x86_64-toolchain mingw-w64-x86_64-cmake mingw-w64-x86_64-ninja mingw-w64-x86_64-openssl
+
       - uses: Vampire/setup-wsl@d1da7f2c0322a5ee4f24975344f67fc0f5baf364 # v7.0.0
         with:
             distribution: Ubuntu-24.04
+
       - name: Set Memgraph Version
         run: |
-          if [[ "${{ matrix.mgversion }}" == "latest" ]]; then
+          if [[ "${{ env.memgraphversion }}" == "latest" ]]; then
             release_json=$(curl -s https://api.github.com/repos/memgraph/memgraph/releases/latest)
             mgversion=$(
               printf '%s' "$release_json" \
@@ -328,25 +344,40 @@ jobs:
               | sed 's/^v//'
             )
           else
-            mgversion="${{ matrix.mgversion }}"
+            mgversion="${{ env.memgraphversion }}"
           fi
           echo "MGVERSION=$mgversion" >> $GITHUB_ENV
+
       - name: Download, install and run Memgraph under WSL
         shell: wsl-bash {0} # root shell
         run: |
           sudo apt update
           sudo apt install -y libatomic1
           mkdir ~/memgraph
-          curl -L https://download.memgraph.com/memgraph/v${{ env.MGVERSION }}/ubuntu-24.04/memgraph_${{ env.MGVERSION }}-1_amd64.deb --output ~/memgraph/memgraph.deb
-          dpkg -i ~/memgraph/memgraph.deb
-          nohup /usr/lib/memgraph/memgraph --bolt-port 7687 --bolt-cert-file="" --bolt-key-file="" --data-directory="~/memgraph/data" --storage-properties-on-edges=true --storage-snapshot-interval-sec=0 --storage-wal-enabled=false --data-recovery-on-startup=false --storage-snapshot-on-exit=false --telemetry-enabled=false --log-file='' &
-          sleep 1 # Wait for Memgraph a bit.
+          curl -L https://download.memgraph.com/memgraph/v${{ env.MGVERSION }}/x86_64-deb/memgraph_${{ env.MGVERSION }}-1_amd64.deb --output ~/memgraph/memgraph.deb
+          sudo apt install -y ~/memgraph/memgraph.deb
+          nohup /usr/lib/memgraph/memgraph \
+            --bolt-port 7687 \
+            --bolt-cert-file="" \
+            --bolt-key-file="" \
+            --data-directory="~/memgraph/data" \
+            --storage-properties-on-edges=true \
+            --storage-snapshot-interval-sec=0 \
+            --storage-wal-enabled=false \
+            --data-recovery-on-startup=false \
+            --storage-snapshot-on-exit=false \
+            --telemetry-enabled=false \
+            --log-file='' &
+
       - name: Build and test mgclient
         run: |
-          mkdir build
-          cd build
-          cmake .. -G "MinGW Makefiles" -DBUILD_TESTING=ON -DBUILD_TESTING_INTEGRATION=ON -DC_WARNINGS_AS_ERRORS=ON -DCPP_WARNINGS_AS_ERRORS=ON
-          cmake --build . --parallel
+          cmake -GNinja \
+            -DBUILD_TESTING=ON \
+            -DBUILD_TESTING_INTEGRATION=ON \
+            -DC_WARNINGS_AS_ERRORS=ON \
+            -DCPP_WARNINGS_AS_ERRORS=ON \
+            -S . -B build
+          cmake --build build --parallel
 
       - name: Verify Memgraph is running under WSL
         shell: wsl-bash {0}
@@ -360,9 +391,10 @@ jobs:
 
       - name: Run Tests
         run: |
-          ctest --verbose -R "allocator|value|example_basic|integration_basic"
+          ctest --test-dir build --verbose -R "allocator|value|example_basic|integration_basic"
 
   build_and_test_linux_wasm:
+    name: "Build (WASM)"
     if: ${{ github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.linux_wasm) }}
     strategy:
      matrix:
@@ -372,9 +404,12 @@ jobs:
       - name: Set-up repository
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
 
+      - name: Install environment
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ninja-build
+
       - name: Build with clang
         run: |
-          mkdir build
-          cd build
-          cmake .. -DCMAKE_BUILD_TYPE=Release -DC_WARNINGS_AS_ERRORS=ON -DWASM=ON
-          make
+          cmake -GNinja -B build -DCMAKE_BUILD_TYPE=Release -DC_WARNINGS_AS_ERRORS=ON -DWASM=ON
+          cmake --build build
